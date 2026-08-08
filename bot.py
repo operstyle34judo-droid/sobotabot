@@ -53,28 +53,35 @@ CREATE TABLE IF NOT EXISTS shop (
 cursor.execute('''
 CREATE TABLE IF NOT EXISTS cooldowns (
     user_id INTEGER PRIMARY KEY,
-    last_claim INTEGER DEFAULT 0
+    last_claim INTEGER DEFAULT 0,
+    total_earned INTEGER DEFAULT 0
 )
 ''')
 
 cursor.execute('''
 CREATE TABLE IF NOT EXISTS fishing_cooldowns (
     user_id INTEGER PRIMARY KEY,
-    last_fish INTEGER DEFAULT 0
+    last_fish INTEGER DEFAULT 0,
+    total_caught INTEGER DEFAULT 0,
+    best_fish TEXT DEFAULT ''
 )
 ''')
 
 cursor.execute('''
 CREATE TABLE IF NOT EXISTS mine_cooldowns (
     user_id INTEGER PRIMARY KEY,
-    last_mine INTEGER DEFAULT 0
+    last_mine INTEGER DEFAULT 0,
+    total_mined INTEGER DEFAULT 0,
+    best_ore TEXT DEFAULT ''
 )
 ''')
 
 cursor.execute('''
 CREATE TABLE IF NOT EXISTS hunting_cooldowns (
     user_id INTEGER PRIMARY KEY,
-    last_hunt INTEGER DEFAULT 0
+    last_hunt INTEGER DEFAULT 0,
+    total_hunts INTEGER DEFAULT 0,
+    best_trophy TEXT DEFAULT ''
 )
 ''')
 
@@ -171,8 +178,25 @@ CREATE TABLE IF NOT EXISTS slot_cooldowns (
 )
 ''')
 
+cursor.execute('''
+CREATE TABLE IF NOT EXISTS casino_stats (
+    user_id INTEGER PRIMARY KEY,
+    total_bet INTEGER DEFAULT 0,
+    total_won INTEGER DEFAULT 0,
+    biggest_win INTEGER DEFAULT 0
+)
+''')
+
+cursor.execute('''
+CREATE TABLE IF NOT EXISTS divorce_stats (
+    user_id INTEGER PRIMARY KEY,
+    divorces INTEGER DEFAULT 0
+)
+''')
+
 conn.commit()
 
+# Добавляем недостающие колонки
 try:
     cursor.execute('ALTER TABLE shop ADD COLUMN description TEXT DEFAULT ""')
 except:
@@ -259,6 +283,66 @@ def reduce_durability(user_id, item_name, amount=1):
     conn.commit()
     return True
 
+def update_fishing_stat(user_id, fish_name):
+    cursor.execute('SELECT total_caught, best_fish FROM fishing_cooldowns WHERE user_id = ?', (user_id,))
+    res = cursor.fetchone()
+    if res:
+        total, best = res
+        cursor.execute('UPDATE fishing_cooldowns SET total_caught = ? WHERE user_id = ?', (total + 1, user_id))
+        if not best or fish_name not in best:
+            cursor.execute('UPDATE fishing_cooldowns SET best_fish = ? WHERE user_id = ?', (fish_name, user_id))
+    else:
+        cursor.execute('INSERT INTO fishing_cooldowns (user_id, total_caught, best_fish) VALUES (?, ?, ?)', 
+                       (user_id, 1, fish_name))
+    conn.commit()
+
+def update_mine_stat(user_id, ore_name):
+    cursor.execute('SELECT total_mined, best_ore FROM mine_cooldowns WHERE user_id = ?', (user_id,))
+    res = cursor.fetchone()
+    if res:
+        total, best = res
+        cursor.execute('UPDATE mine_cooldowns SET total_mined = ? WHERE user_id = ?', (total + 1, user_id))
+        if not best or ore_name not in best:
+            cursor.execute('UPDATE mine_cooldowns SET best_ore = ? WHERE user_id = ?', (ore_name, user_id))
+    else:
+        cursor.execute('INSERT INTO mine_cooldowns (user_id, total_mined, best_ore) VALUES (?, ?, ?)', 
+                       (user_id, 1, ore_name))
+    conn.commit()
+
+def update_hunt_stat(user_id, trophy):
+    cursor.execute('SELECT total_hunts, best_trophy FROM hunting_cooldowns WHERE user_id = ?', (user_id,))
+    res = cursor.fetchone()
+    if res:
+        total, best = res
+        cursor.execute('UPDATE hunting_cooldowns SET total_hunts = ? WHERE user_id = ?', (total + 1, user_id))
+        if not best or trophy not in best:
+            cursor.execute('UPDATE hunting_cooldowns SET best_trophy = ? WHERE user_id = ?', (trophy, user_id))
+    else:
+        cursor.execute('INSERT INTO hunting_cooldowns (user_id, total_hunts, best_trophy) VALUES (?, ?, ?)', 
+                       (user_id, 1, trophy))
+    conn.commit()
+
+def update_casino_stat(user_id, bet, win):
+    cursor.execute('SELECT total_bet, total_won, biggest_win FROM casino_stats WHERE user_id = ?', (user_id,))
+    res = cursor.fetchone()
+    if res:
+        total_bet, total_won, biggest = res
+        cursor.execute('UPDATE casino_stats SET total_bet = ?, total_won = ?, biggest_win = ? WHERE user_id = ?',
+                       (total_bet + bet, total_won + win, max(biggest, win), user_id))
+    else:
+        cursor.execute('INSERT INTO casino_stats (user_id, total_bet, total_won, biggest_win) VALUES (?, ?, ?, ?)',
+                       (user_id, bet, win, win))
+    conn.commit()
+
+def update_divorce_stat(user_id):
+    cursor.execute('SELECT divorces FROM divorce_stats WHERE user_id = ?', (user_id,))
+    res = cursor.fetchone()
+    if res:
+        cursor.execute('UPDATE divorce_stats SET divorces = ? WHERE user_id = ?', (res[0] + 1, user_id))
+    else:
+        cursor.execute('INSERT INTO divorce_stats (user_id, divorces) VALUES (?, ?)', (user_id, 1))
+    conn.commit()
+
 @bot.event
 async def on_ready():
     print(f'✅ Бот {bot.user} запущен!')
@@ -269,14 +353,14 @@ async def on_ready():
 # ===============================
 
 ROD_RARITIES = {
-    'Обычная удочка': {'price': 100, 'tier': 1},
-    'Необычная удочка': {'price': 300, 'tier': 2},
-    'Редкая удочка': {'price': 800, 'tier': 3},
-    'Супер-редкая удочка': {'price': 2000, 'tier': 4},
-    'Эпическая удочка': {'price': 5000, 'tier': 5},
-    'Мифическая удочка': {'price': 12000, 'tier': 6},
-    'Легендарная удочка': {'price': 30000, 'tier': 7},
-    'Трофейная удочка': {'price': 75000, 'tier': 8}
+    'Обычная удочка': {'price': 100, 'tier': 1, 'desc': 'Простая удочка для начинающих рыболовов'},
+    'Необычная удочка': {'price': 300, 'tier': 2, 'desc': 'Удочка с улучшенным кастингом'},
+    'Редкая удочка': {'price': 800, 'tier': 3, 'desc': 'Профессиональная удочка с карбоновым удилищем'},
+    'Супер-редкая удочка': {'price': 2000, 'tier': 4, 'desc': 'Элитная удочка с титановыми кольцами'},
+    'Эпическая удочка': {'price': 5000, 'tier': 5, 'desc': 'Легендарная удочка мастеров рыбалки'},
+    'Мифическая удочка': {'price': 12000, 'tier': 6, 'desc': 'Удочка из мифических материалов, ловит редчайшую рыбу'},
+    'Легендарная удочка': {'price': 30000, 'tier': 7, 'desc': 'Невероятная удочка, созданная богами'},
+    'Трофейная удочка': {'price': 75000, 'tier': 8, 'desc': 'Удочка для настоящих легенд, ловит всё!'}
 }
 
 ROD_DURABILITY = {
@@ -291,21 +375,21 @@ ROD_DURABILITY = {
 }
 
 FISH = [
-    {'name': 'Окунь', 'rarity': 'Обычная', 'value': 2, 'tier': 1},
-    {'name': 'Плотва', 'rarity': 'Обычная', 'value': 2, 'tier': 1},
-    {'name': 'Карась', 'rarity': 'Обычная', 'value': 1, 'tier': 1},
-    {'name': 'Линь', 'rarity': 'Обычная', 'value': 3, 'tier': 1},
-    {'name': 'Судак', 'rarity': 'Необычная', 'value': 5, 'tier': 2},
-    {'name': 'Щука', 'rarity': 'Необычная', 'value': 6, 'tier': 2},
-    {'name': 'Лещ', 'rarity': 'Необычная', 'value': 4, 'tier': 2},
-    {'name': 'Сазан', 'rarity': 'Редкая', 'value': 10, 'tier': 3},
-    {'name': 'Форель', 'rarity': 'Редкая', 'value': 12, 'tier': 3},
-    {'name': 'Осётр', 'rarity': 'Супер-редкая', 'value': 25, 'tier': 4},
-    {'name': 'Сом-гигант', 'rarity': 'Эпическая', 'value': 40, 'tier': 5},
-    {'name': 'Золотая форель', 'rarity': 'Мифическая', 'value': 100, 'tier': 6},
-    {'name': 'Рыба-меч', 'rarity': 'Легендарная', 'value': 250, 'tier': 7},
-    {'name': 'Золотая рыбка', 'rarity': 'Трофейная', 'value': 1000, 'tier': 8},
-    {'name': 'Старый сапог', 'rarity': 'Мусор', 'value': 1, 'tier': 0},
+    {'name': 'Окунь', 'rarity': 'Обычная', 'value': 2, 'tier': 1, 'desc': 'Популярная рыба, водится повсюду'},
+    {'name': 'Плотва', 'rarity': 'Обычная', 'value': 2, 'tier': 1, 'desc': 'Неприхотливая рыба, хороший улов'},
+    {'name': 'Карась', 'rarity': 'Обычная', 'value': 1, 'tier': 1, 'desc': 'Живучая рыба, легко ловится'},
+    {'name': 'Линь', 'rarity': 'Обычная', 'value': 3, 'tier': 1, 'desc': 'Ценная рыба для начинающих'},
+    {'name': 'Судак', 'rarity': 'Необычная', 'value': 5, 'tier': 2, 'desc': 'Хищная рыба, ценится гурманами'},
+    {'name': 'Щука', 'rarity': 'Необычная', 'value': 6, 'tier': 2, 'desc': 'Опасный хищник, вкусное мясо'},
+    {'name': 'Лещ', 'rarity': 'Необычная', 'value': 4, 'tier': 2, 'desc': 'Крупная рыба, отличный трофей'},
+    {'name': 'Сазан', 'rarity': 'Редкая', 'value': 10, 'tier': 3, 'desc': 'Престижная рыба для рыболовов'},
+    {'name': 'Форель', 'rarity': 'Редкая', 'value': 12, 'tier': 3, 'desc': 'Деликатесная рыба, ценится везде'},
+    {'name': 'Осётр', 'rarity': 'Супер-редкая', 'value': 25, 'tier': 4, 'desc': 'Царская рыба, источник чёрной икры'},
+    {'name': 'Сом-гигант', 'rarity': 'Эпическая', 'value': 40, 'tier': 5, 'desc': 'Речной монстр, ловится только лучшими'},
+    {'name': 'Золотая форель', 'rarity': 'Мифическая', 'value': 100, 'tier': 6, 'desc': 'Мифическая рыба, приносящая удачу'},
+    {'name': 'Рыба-меч', 'rarity': 'Легендарная', 'value': 250, 'tier': 7, 'desc': 'Океанский хищник, легендарный улов'},
+    {'name': 'Золотая рыбка', 'rarity': 'Трофейная', 'value': 1000, 'tier': 8, 'desc': 'Исполняет желания! Ну или нет...'},
+    {'name': 'Старый сапог', 'rarity': 'Мусор', 'value': 1, 'tier': 0, 'desc': 'Ну и улов... Хотя бы смешно'},
 ]
 
 def get_fish_with_rod(rod_name):
@@ -337,14 +421,14 @@ def get_user_rod(user_id):
 # ===============================
 
 PICKAXE_RARITIES = {
-    'Обычная кирка': {'price': 150, 'tier': 1},
-    'Необычная кирка': {'price': 400, 'tier': 2},
-    'Редкая кирка': {'price': 1000, 'tier': 3},
-    'Супер-редкая кирка': {'price': 2500, 'tier': 4},
-    'Эпическая кирка': {'price': 6000, 'tier': 5},
-    'Мифическая кирка': {'price': 14000, 'tier': 6},
-    'Легендарная кирка': {'price': 35000, 'tier': 7},
-    'Трофейная кирка': {'price': 85000, 'tier': 8}
+    'Обычная кирка': {'price': 150, 'tier': 1, 'desc': 'Простая кирка для начинающих шахтёров'},
+    'Необычная кирка': {'price': 400, 'tier': 2, 'desc': 'Укреплённая кирка с хорошим лезвием'},
+    'Редкая кирка': {'price': 1000, 'tier': 3, 'desc': 'Профессиональная кирка для настоящих старателей'},
+    'Супер-редкая кирка': {'price': 2500, 'tier': 4, 'desc': 'Элитная кирка из высокопрочной стали'},
+    'Эпическая кирка': {'price': 6000, 'tier': 5, 'desc': 'Кирка легендарных шахтёров, находит много руды'},
+    'Мифическая кирка': {'price': 14000, 'tier': 6, 'desc': 'Кирка с мифической силой, открывает богатые жилы'},
+    'Легендарная кирка': {'price': 35000, 'tier': 7, 'desc': 'Создана богами для добычи драгоценностей'},
+    'Трофейная кирка': {'price': 85000, 'tier': 8, 'desc': 'Ультимативная кирка, находит всё и сразу!'}
 }
 
 PICKAXE_DURABILITY = {
@@ -359,21 +443,21 @@ PICKAXE_DURABILITY = {
 }
 
 ORES = [
-    {'name': 'Уголь', 'rarity': 'Обычная', 'value': 3, 'tier': 1},
-    {'name': 'Медь', 'rarity': 'Обычная', 'value': 4, 'tier': 1},
-    {'name': 'Железо', 'rarity': 'Обычная', 'value': 5, 'tier': 1},
-    {'name': 'Серебро', 'rarity': 'Необычная', 'value': 8, 'tier': 2},
-    {'name': 'Золото', 'rarity': 'Необычная', 'value': 10, 'tier': 2},
-    {'name': 'Платина', 'rarity': 'Необычная', 'value': 12, 'tier': 2},
-    {'name': 'Рубин', 'rarity': 'Редкая', 'value': 20, 'tier': 3},
-    {'name': 'Сапфир', 'rarity': 'Редкая', 'value': 22, 'tier': 3},
-    {'name': 'Изумруд', 'rarity': 'Редкая', 'value': 25, 'tier': 3},
-    {'name': 'Алмаз', 'rarity': 'Супер-редкая', 'value': 40, 'tier': 4},
-    {'name': 'Кварц', 'rarity': 'Эпическая', 'value': 60, 'tier': 5},
-    {'name': 'Мифрил', 'rarity': 'Мифическая', 'value': 120, 'tier': 6},
-    {'name': 'Адамантий', 'rarity': 'Легендарная', 'value': 300, 'tier': 7},
-    {'name': 'Звёздный камень', 'rarity': 'Трофейная', 'value': 600, 'tier': 8},
-    {'name': 'Камень', 'rarity': 'Мусор', 'value': 1, 'tier': 0},
+    {'name': 'Уголь', 'rarity': 'Обычная', 'value': 3, 'tier': 1, 'desc': 'Чёрное золото, всегда пригодится'},
+    {'name': 'Медь', 'rarity': 'Обычная', 'value': 4, 'tier': 1, 'desc': 'Популярный металл для крафта'},
+    {'name': 'Железо', 'rarity': 'Обычная', 'value': 5, 'tier': 1, 'desc': 'Основа цивилизации, ценный металл'},
+    {'name': 'Серебро', 'rarity': 'Необычная', 'value': 8, 'tier': 2, 'desc': 'Благородный металл, красиво блестит'},
+    {'name': 'Золото', 'rarity': 'Необычная', 'value': 10, 'tier': 2, 'desc': 'Царь металлов, ценность вне времени'},
+    {'name': 'Платина', 'rarity': 'Необычная', 'value': 12, 'tier': 2, 'desc': 'Редкий металл, дороже золота'},
+    {'name': 'Рубин', 'rarity': 'Редкая', 'value': 20, 'tier': 3, 'desc': 'Красный камень, символ страсти'},
+    {'name': 'Сапфир', 'rarity': 'Редкая', 'value': 22, 'tier': 3, 'desc': 'Синий камень, символ мудрости'},
+    {'name': 'Изумруд', 'rarity': 'Редкая', 'value': 25, 'tier': 3, 'desc': 'Зелёный камень, символ надежды'},
+    {'name': 'Алмаз', 'rarity': 'Супер-редкая', 'value': 40, 'tier': 4, 'desc': 'Король драгоценностей, прочнейший камень'},
+    {'name': 'Кварц', 'rarity': 'Эпическая', 'value': 60, 'tier': 5, 'desc': 'Магический камень, хранит энергию'},
+    {'name': 'Мифрил', 'rarity': 'Мифическая', 'value': 120, 'tier': 6, 'desc': 'Легчайший металл, невероятно прочный'},
+    {'name': 'Адамантий', 'rarity': 'Легендарная', 'value': 300, 'tier': 7, 'desc': 'Непробиваемый металл богов'},
+    {'name': 'Звёздный камень', 'rarity': 'Трофейная', 'value': 600, 'tier': 8, 'desc': 'Упал с неба, несёт космическую силу'},
+    {'name': 'Камень', 'rarity': 'Мусор', 'value': 1, 'tier': 0, 'desc': 'Обычный камень, можно использовать для постройки'},
 ]
 
 def get_ore_with_pickaxe(pickaxe_name):
@@ -405,46 +489,46 @@ def get_user_pickaxe(user_id):
 # ===============================
 
 HUNTING_WEAPONS = {
-    'Револьвер Marsel': {'price': 15000, 'class': 'Норма', 'target': ['маленькие']},
-    'Револьвер Magnum': {'price': 25000, 'class': 'Норма', 'target': ['средние']},
-    'Ружьё Sobol Lemest': {'price': 45000, 'class': 'Прекрасно', 'target': ['маленькие', 'средние']},
-    'Винтовка Model Z': {'price': 55000, 'class': 'Прекрасно', 'target': ['маленькие', 'средние']},
-    'Винтовка Model X': {'price': 80000, 'class': 'Отлично', 'target': ['средние']},
-    'Винтовка Oul Spring': {'price': 120000, 'class': 'Великолепно', 'target': ['средние', 'высокие']},
-    'Винтовка Oul Small': {'price': 100000, 'class': 'Великолепно', 'target': ['маленькие']},
-    'Винтовка Sobol Rifle': {'price': 200000, 'class': 'Трофейно', 'target': ['маленькие', 'средние', 'высокие']}
+    'Револьвер Marsel': {'price': 15000, 'class': 'Норма', 'target': ['маленькие'], 'desc': 'Надёжный револьвер для охоты на мелкую дичь', 'emoji': '🔫'},
+    'Револьвер Magnum': {'price': 25000, 'class': 'Норма', 'target': ['средние'], 'desc': 'Мощный револьвер для охоты на среднюю дичь', 'emoji': '🔫'},
+    'Ружьё Sobol Lemest': {'price': 45000, 'class': 'Прекрасно', 'target': ['маленькие', 'средние'], 'desc': 'Универсальное ружьё премиум-класса', 'emoji': '🔫'},
+    'Винтовка Model Z': {'price': 55000, 'class': 'Прекрасно', 'target': ['маленькие', 'средние'], 'desc': 'Точная винтовка для профессионалов', 'emoji': '🎯'},
+    'Винтовка Model X': {'price': 80000, 'class': 'Отлично', 'target': ['средние'], 'desc': 'Элитная винтовка для крупной дичи', 'emoji': '🎯'},
+    'Винтовка Oul Spring': {'price': 120000, 'class': 'Великолепно', 'target': ['средние', 'высокие'], 'desc': 'Легендарная винтовка для настоящих охотников', 'emoji': '🏹'},
+    'Винтовка Oul Small': {'price': 100000, 'class': 'Великолепно', 'target': ['маленькие'], 'desc': 'Специализированная винтовка для мелкой дичи', 'emoji': '🏹'},
+    'Винтовка Sobol Rifle': {'price': 200000, 'class': 'Трофейно', 'target': ['маленькие', 'средние', 'высокие'], 'desc': 'Королевская винтовка для трофейной охоты', 'emoji': '👑'}
 }
 
 CAMOUFLAGE_TYPES = {
-    'none': {'name': 'Без камуфляжа', 'bonus': 0, 'price': 0, 'emoji': '👤'},
-    'forest': {'name': '🌲 Лесной', 'bonus': 5, 'price': 5000},
-    'snow': {'name': '❄️ Зимний', 'bonus': 5, 'price': 5000},
-    'desert': {'name': '🏜️ Пустынный', 'bonus': 5, 'price': 5000},
-    'night': {'name': '🌙 Ночной', 'bonus': 8, 'price': 10000},
-    'elite': {'name': '⭐ Элитный', 'bonus': 12, 'price': 20000},
-    'legendary': {'name': '👑 Легендарный', 'bonus': 20, 'price': 50000}
+    'none': {'name': 'Без камуфляжа', 'bonus': 0, 'price': 0, 'emoji': '👤', 'desc': 'Обычная одежда, без маскировки'},
+    'forest': {'name': '🌲 Лесной', 'bonus': 5, 'price': 5000, 'emoji': '🌲', 'desc': 'Идеально подходит для леса, повышает шанс на хороший трофей'},
+    'snow': {'name': '❄️ Зимний', 'bonus': 5, 'price': 5000, 'emoji': '❄️', 'desc': 'Маскировка для снежной местности'},
+    'desert': {'name': '🏜️ Пустынный', 'bonus': 5, 'price': 5000, 'emoji': '🏜️', 'desc': 'Отлично скрывает в пустынной местности'},
+    'night': {'name': '🌙 Ночной', 'bonus': 8, 'price': 10000, 'emoji': '🌙', 'desc': 'Ночной камуфляж для охоты в темноте'},
+    'elite': {'name': '⭐ Элитный', 'bonus': 12, 'price': 20000, 'emoji': '⭐', 'desc': 'Камуфляж высокого класса, заметно повышает шансы'},
+    'legendary': {'name': '👑 Легендарный', 'bonus': 20, 'price': 50000, 'emoji': '👑', 'desc': 'Легендарный камуфляж, делающий вас невидимым'}
 }
 
 CLEANING_KITS = {
-    'standard': {'name': '🧽 Стандартный', 'price': 3000, 'repair': 20},
-    'professional': {'name': '🔧 Профессиональный', 'price': 8000, 'repair': 50},
-    'elite': {'name': '💎 Элитный', 'price': 20000, 'repair': 100}
+    'standard': {'name': '🧽 Стандартный', 'price': 3000, 'repair': 20, 'emoji': '🧽', 'desc': 'Обычный набор для чистки оружия'},
+    'professional': {'name': '🔧 Профессиональный', 'price': 8000, 'repair': 50, 'emoji': '🔧', 'desc': 'Профессиональный набор, восстанавливает оружие'},
+    'elite': {'name': '💎 Элитный', 'price': 20000, 'repair': 100, 'emoji': '💎', 'desc': 'Элитный набор, полностью восстанавливает оружие'}
 }
 
 ANIMALS = {
-    'Заяц': {'tier': 1, 'class': 'маленькие', 'bronze': 50, 'silver': 100, 'gold': 200, 'diamond': 500},
-    'Лиса': {'tier': 2, 'class': 'маленькие', 'bronze': 80, 'silver': 150, 'gold': 300, 'diamond': 800},
-    'Олень': {'tier': 3, 'class': 'средние', 'bronze': 150, 'silver': 300, 'gold': 600, 'diamond': 1500},
-    'Кабан': {'tier': 4, 'class': 'средние', 'bronze': 200, 'silver': 400, 'gold': 800, 'diamond': 2000},
-    'Медведь': {'tier': 5, 'class': 'высокие', 'bronze': 400, 'silver': 800, 'gold': 1600, 'diamond': 4000},
-    'Волк': {'tier': 6, 'class': 'высокие', 'bronze': 300, 'silver': 600, 'gold': 1200, 'diamond': 3000},
-    'Лось': {'tier': 7, 'class': 'высокие', 'bronze': 500, 'silver': 1000, 'gold': 2000, 'diamond': 5000},
+    'Заяц': {'tier': 1, 'class': 'маленькие', 'bronze': 50, 'silver': 100, 'gold': 200, 'diamond': 500, 'desc': 'Быстрый пугливый зверёк'},
+    'Лиса': {'tier': 2, 'class': 'маленькие', 'bronze': 80, 'silver': 150, 'gold': 300, 'diamond': 800, 'desc': 'Хитрая рыжая красавица'},
+    'Олень': {'tier': 3, 'class': 'средние', 'bronze': 150, 'silver': 300, 'gold': 600, 'diamond': 1500, 'desc': 'Благородный зверь, желанный трофей'},
+    'Кабан': {'tier': 4, 'class': 'средние', 'bronze': 200, 'silver': 400, 'gold': 800, 'diamond': 2000, 'desc': 'Опасный противник, ценный трофей'},
+    'Медведь': {'tier': 5, 'class': 'высокие', 'bronze': 400, 'silver': 800, 'gold': 1600, 'diamond': 4000, 'desc': 'Гроза лесов, легендарный трофей'},
+    'Волк': {'tier': 6, 'class': 'высокие', 'bronze': 300, 'silver': 600, 'gold': 1200, 'diamond': 3000, 'desc': 'Хитрый хищник, ценный трофей'},
+    'Лось': {'tier': 7, 'class': 'высокие', 'bronze': 500, 'silver': 1000, 'gold': 2000, 'diamond': 5000, 'desc': 'Король лесов, главный трофей охотника'},
 }
 
 WEAPON_QUALITY = {
-    'poor': {'name': 'Плохое', 'multiplier': 0.7, 'break_chance': 15},
-    'normal': {'name': 'Нормальное', 'multiplier': 1.0, 'break_chance': 3},
-    'factory': {'name': 'С завода', 'multiplier': 1.3, 'break_chance': 1}
+    'poor': {'name': 'Плохое', 'multiplier': 0.7, 'break_chance': 15, 'emoji': '🔴', 'desc': 'Оружие плохого качества, быстро ломается'},
+    'normal': {'name': 'Нормальное', 'multiplier': 1.0, 'break_chance': 3, 'emoji': '🟡', 'desc': 'Оружие среднего качества, надёжное'},
+    'factory': {'name': 'С завода', 'multiplier': 1.3, 'break_chance': 1, 'emoji': '🟢', 'desc': 'Оружие высшего качества, почти вечное'}
 }
 
 def get_trophy_quality():
@@ -500,26 +584,52 @@ def get_user_hunting_weapon(user_id):
     res = cursor.fetchone()
     return res[0] if res else None
 
+def get_all_recipes():
+    cursor.execute('SELECT * FROM crafting_recipes')
+    return cursor.fetchall()
+
+def get_recipe_by_id(recipe_id):
+    cursor.execute('SELECT * FROM crafting_recipes WHERE recipe_id = ?', (recipe_id,))
+    return cursor.fetchone()
+
+def delete_recipe(recipe_id):
+    cursor.execute('DELETE FROM crafting_recipes WHERE recipe_id = ?', (recipe_id,))
+    conn.commit()
+    return cursor.rowcount > 0
+
+def craft_item(user_id, recipe_id):
+    recipe = get_recipe_by_id(recipe_id)
+    if not recipe:
+        return False, "❌ Рецепт не найден!"
+    
+    ingredients = []
+    for i in range(3, 11, 2):
+        if recipe[i] and recipe[i+1] > 0:
+            ingredients.append((recipe[i], recipe[i+1]))
+    
+    for name, qty in ingredients:
+        cursor.execute('SELECT quantity FROM inventory WHERE user_id = ? AND item_name = ?', (user_id, name))
+        res = cursor.fetchone()
+        if not res or res[0] < qty:
+            return False, f"❌ Не хватает {name}! Нужно: {qty}, есть: {res[0] if res else 0}"
+    
+    for name, qty in ingredients:
+        remove_item_from_inventory(user_id, name, qty)
+    
+    add_item_to_inventory(user_id, recipe[1], recipe[2])
+    return True, f"✅ Скрафтил {recipe[1]} x{recipe[2]}!"
+
 # ===============================
-# ДАННЫЕ ДЛЯ СВАДЕБ
+# ФУНКЦИИ ДЛЯ СВАДЕБ
 # ===============================
 
 RING_TYPES = {
-    'bronze': {'name': '🥉 Бронзовое', 'bonus': 1, 'price': 500},
-    'silver': {'name': '🥈 Серебряное', 'bonus': 2, 'price': 1500},
-    'gold': {'name': '🥇 Золотое', 'bonus': 3, 'price': 5000},
-    'platinum': {'name': '💎 Платиновое', 'bonus': 5, 'price': 15000},
-    'diamond': {'name': '💍 Бриллиантовое', 'bonus': 8, 'price': 50000},
-    'legendary': {'name': '👑 Легендарное', 'bonus': 15, 'price': 150000}
-}
-
-MARRIAGE_ACHIEVEMENTS = {
-    'first_anniversary': {'name': '🎂 Первая годовщина', 'days': 1},
-    'honeymoon': {'name': '🌙 Медовый месяц', 'days': 7},
-    'golden_anniversary': {'name': '🌟 Золотая свадьба', 'days': 30},
-    'love_birds': {'name': '🕊️ Любовные птички', 'points': 100},
-    'soulmates': {'name': '❤️‍🔥 Родственные души', 'points': 500},
-    'eternal_love': {'name': '♾️ Вечная любовь', 'points': 1000}
+    'bronze': {'name': '🥉 Бронзовое', 'bonus': 1, 'price': 500, 'desc': 'Скромное кольцо для начала семейной жизни'},
+    'silver': {'name': '🥈 Серебряное', 'bonus': 2, 'price': 1500, 'desc': 'Красивое серебряное кольцо для любимых'},
+    'gold': {'name': '🥇 Золотое', 'bonus': 3, 'price': 5000, 'desc': 'Золотое кольцо для крепких отношений'},
+    'platinum': {'name': '💎 Платиновое', 'bonus': 5, 'price': 15000, 'desc': 'Платиновое кольцо для настоящих душ'},
+    'diamond': {'name': '💍 Бриллиантовое', 'bonus': 8, 'price': 50000, 'desc': 'Бриллиантовое кольцо для вечной любви'},
+    'legendary': {'name': '👑 Легендарное', 'bonus': 15, 'price': 150000, 'desc': 'Легендарное кольцо, символ вечности'}
 }
 
 def is_married(user_id):
@@ -574,52 +684,14 @@ def divorce(user_id):
     return True, "💔 Брак расторгнут!"
 
 # ===============================
-# ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+# БАЗОВЫЙ VIEW
 # ===============================
 
-def get_all_recipes():
-    cursor.execute('SELECT * FROM crafting_recipes')
-    return cursor.fetchall()
-
-def get_recipe_by_id(recipe_id):
-    cursor.execute('SELECT * FROM crafting_recipes WHERE recipe_id = ?', (recipe_id,))
-    return cursor.fetchone()
-
-def delete_recipe(recipe_id):
-    cursor.execute('DELETE FROM crafting_recipes WHERE recipe_id = ?', (recipe_id,))
-    conn.commit()
-    return cursor.rowcount > 0
-
-def craft_item(user_id, recipe_id):
-    recipe = get_recipe_by_id(recipe_id)
-    if not recipe:
-        return False, "Рецепт не найден!"
-    
-    ingredients = []
-    for i in range(3, 11, 2):
-        if recipe[i] and recipe[i+1] > 0:
-            ingredients.append((recipe[i], recipe[i+1]))
-    
-    for name, qty in ingredients:
-        cursor.execute('SELECT quantity FROM inventory WHERE user_id = ? AND item_name = ?', (user_id, name))
-        res = cursor.fetchone()
-        if not res or res[0] < qty:
-            return False, f"Не хватает {name}! Нужно: {qty}, есть: {res[0] if res else 0}"
-    
-    for name, qty in ingredients:
-        remove_item_from_inventory(user_id, name, qty)
-    
-    add_item_to_inventory(user_id, recipe[1], recipe[2])
-    return True, f"Скрафтил {recipe[1]} x{recipe[2]}!"
-
-# ===============================
-# ГЛАВНОЕ МЕНЮ
-# ===============================
-
-class MainMenuView(View):
-    def __init__(self, user_id):
-        super().__init__(timeout=300)
+class BaseView(View):
+    def __init__(self, user_id, timeout=300):
+        super().__init__(timeout=timeout)
         self.user_id = user_id
+        self.message = None
 
     async def interaction_check(self, interaction):
         if interaction.user.id != self.user_id:
@@ -627,77 +699,122 @@ class MainMenuView(View):
             return False
         return True
 
-    @discord.ui.button(label='💰 Баланс', style=discord.ButtonStyle.green)
-    async def balance_button(self, interaction, button):
-        bal = get_balance(self.user_id)
-        embed = discord.Embed(
-            title='💰 **ТВОЙ БАЛАНС**',
-            description=f'У тебя **{bal}** монет 💰\n\nПродолжай зарабатывать!',
-            color=discord.Color.green()
-        )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        try:
+            if self.message:
+                await self.message.edit(view=self)
+        except:
+            pass
 
-    @discord.ui.button(label='🎣 Рыбалка', style=discord.ButtonStyle.blurple)
-    async def fishing_button(self, interaction, button):
-        await interaction.response.edit_message(content='🎣 **РЫБАЛКА**', view=FishingView(self.user_id))
+# ===============================
+# ОСТАЛЬНЫЕ VIEW КЛАССЫ
+# ===============================
 
-    @discord.ui.button(label='⛏️ Шахта', style=discord.ButtonStyle.blurple)
-    async def mine_button(self, interaction, button):
-        await interaction.response.edit_message(content='⛏️ **ШАХТА**', view=MineView(self.user_id))
+class TopView(BaseView):
+    def __init__(self, user_id):
+        super().__init__(user_id, timeout=300)
+        self.current_page = 0
+        self.pages = [
+            ("💰 Богатство", self.get_wealth_top),
+            ("🎣 Рыбалка", self.get_fishing_top),
+            ("⛏️ Шахта", self.get_mine_top),
+            ("🏹 Охота", self.get_hunt_top),
+            ("🎰 Казино", self.get_casino_top),
+            ("💔 Разводы", self.get_divorce_top)
+        ]
 
-    @discord.ui.button(label='🏹 Охота', style=discord.ButtonStyle.blurple)
-    async def hunting_button(self, interaction, button):
-        await interaction.response.edit_message(content='🏹 **ОХОТА**', view=HuntingMainView(self.user_id))
+    def get_wealth_top(self):
+        cursor.execute("SELECT user_id, balance FROM users ORDER BY balance DESC LIMIT 10")
+        return cursor.fetchall(), "💰 БОГАТСТВО", "монет"
 
-    @discord.ui.button(label='🏭 Завод', style=discord.ButtonStyle.gray)
-    async def factory_button(self, interaction, button):
-        await interaction.response.edit_message(content='🏭 **ЗАВОД**', view=FactoryView(self.user_id))
+    def get_fishing_top(self):
+        cursor.execute("SELECT user_id, total_caught, best_fish FROM fishing_cooldowns ORDER BY total_caught DESC LIMIT 10")
+        return cursor.fetchall(), "🎣 РЫБАЛКА", "рыб"
 
-    @discord.ui.button(label='🏪 Магазин', style=discord.ButtonStyle.blurple)
-    async def shop_button(self, interaction, button):
-        await interaction.response.edit_message(content='🛒 **МАГАЗИН**', view=ShopView(self.user_id))
+    def get_mine_top(self):
+        cursor.execute("SELECT user_id, total_mined, best_ore FROM mine_cooldowns ORDER BY total_mined DESC LIMIT 10")
+        return cursor.fetchall(), "⛏️ ШАХТА", "руд"
 
-    @discord.ui.button(label='💍 Свадьба', style=discord.ButtonStyle.blurple)
-    async def marriage_button(self, interaction, button):
-        await interaction.response.edit_message(content='💍 **СВАДЕБНАЯ СИСТЕМА**', view=MarriageMainView(self.user_id))
+    def get_hunt_top(self):
+        cursor.execute("SELECT user_id, total_hunts, best_trophy FROM hunting_cooldowns ORDER BY total_hunts DESC LIMIT 10")
+        return cursor.fetchall(), "🏹 ОХОТА", "охот"
 
-    @discord.ui.button(label='🔨 Крафтинг', style=discord.ButtonStyle.gray)
-    async def crafting_button(self, interaction, button):
-        await interaction.response.edit_message(content='🔨 **КРАФТИНГ**', view=CraftingView(self.user_id))
+    def get_casino_top(self):
+        cursor.execute("SELECT user_id, total_won, biggest_win FROM casino_stats ORDER BY total_won DESC LIMIT 10")
+        return cursor.fetchall(), "🎰 КАЗИНО", "выиграно"
 
-    @discord.ui.button(label='🎒 Инвентарь', style=discord.ButtonStyle.gray)
-    async def inventory_button(self, interaction, button):
-        await interaction.response.edit_message(content='🎒 **ИНВЕНТАРЬ**', view=InventoryView(self.user_id))
+    def get_divorce_top(self):
+        cursor.execute("SELECT user_id, divorces FROM divorce_stats ORDER BY divorces DESC LIMIT 10")
+        return cursor.fetchall(), "💔 РАЗВОДЫ", "разводов"
 
-    @discord.ui.button(label='🎰 Казино', style=discord.ButtonStyle.blurple)
-    async def casino_button(self, interaction, button):
-        await interaction.response.edit_message(content='🎰 **КАЗИНО**', view=CasinoView(self.user_id))
-
-    @discord.ui.button(label='💸 Передать', style=discord.ButtonStyle.gray)
-    async def transfer_button(self, interaction, button):
-        await interaction.response.edit_message(content='💸 **ПЕРЕДАТЬ МОНЕТЫ**', view=TransferView(self.user_id))
-
-    @discord.ui.button(label='🔧 Админ', style=discord.ButtonStyle.danger)
-    async def admin_button(self, interaction, button):
-        if interaction.user.guild_permissions.administrator:
-            await interaction.response.edit_message(content='🔧 **АДМИН-МЕНЮ**', view=AdminMenuView(self.user_id))
+    async def show_page(self, interaction, page_num):
+        if page_num < 0 or page_num >= len(self.pages):
+            return
+        
+        name, func = self.pages[page_num]
+        data, title, unit = func()
+        
+        embed = discord.Embed(title=f"🏆 {title}", color=discord.Color.gold())
+        if not data:
+            embed.description = "📭 Нет данных!"
         else:
-            await interaction.response.send_message('❌ У тебя нет прав администратора!', ephemeral=True)
+            desc = ""
+            for i, row in enumerate(data, 1):
+                try:
+                    user = await bot.fetch_user(row[0])
+                    name_display = user.name
+                except:
+                    name_display = f"ID: {row[0]}"
+                
+                if len(row) >= 3:
+                    desc += f"#{i} **{name_display}** — {row[1]} {unit}"
+                    if row[2]:
+                        desc += f" (лучшее: {row[2]})"
+                    desc += "\n"
+                else:
+                    desc += f"#{i} **{name_display}** — {row[1]} {unit}\n"
+            embed.description = desc
+        
+        embed.set_footer(text=f"Страница {page_num + 1}/{len(self.pages)}")
+        
+        self.clear_items()
+        
+        if page_num > 0:
+            prev = Button(label='◀️ Назад', style=discord.ButtonStyle.secondary, custom_id='top_prev')
+            prev.callback = self.prev_page
+            self.add_item(prev)
+        
+        if page_num < len(self.pages) - 1:
+            next_btn = Button(label='Вперед ▶️', style=discord.ButtonStyle.secondary, custom_id='top_next')
+            next_btn.callback = self.next_page
+            self.add_item(next_btn)
+        
+        back = Button(label='🔙 В меню', style=discord.ButtonStyle.red, custom_id='top_back')
+        back.callback = self.back_callback
+        self.add_item(back)
+        
+        await interaction.response.edit_message(embed=embed, view=self)
 
-# ===============================
-# РЫБАЛКА
-# ===============================
+    async def prev_page(self, interaction):
+        self.current_page -= 1
+        await self.show_page(interaction, self.current_page)
 
-class FishingView(View):
+    async def next_page(self, interaction):
+        self.current_page += 1
+        await self.show_page(interaction, self.current_page)
+
+    async def back_callback(self, interaction):
+        await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
+
+    @discord.ui.button(label='🏆 Топы', style=discord.ButtonStyle.blurple)
+    async def show_top(self, interaction, button):
+        await self.show_page(interaction, 0)
+
+class FishingView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
+        super().__init__(user_id, timeout=300)
 
     @discord.ui.button(label='🎣 Ловить рыбу', style=discord.ButtonStyle.green)
     async def fish_button(self, interaction, button):
@@ -706,8 +823,8 @@ class FishingView(View):
         res = cursor.fetchone()
         now = int(time.time())
         
-        if res and now - res[0] < 30:
-            rem = 30 - (now - res[0])
+        if res and now - res[0] < 20:
+            rem = 20 - (now - res[0])
             await interaction.response.edit_message(content=f'⏳ Подожди ещё **{rem} сек**', view=self)
             return
         
@@ -723,18 +840,23 @@ class FishingView(View):
         reduce_durability(user_id, rod, 1)
         fish = get_fish_with_rod(rod)
         add_item_to_inventory(user_id, fish['name'], 1)
+        update_fishing_stat(user_id, fish['name'])
         cursor.execute('UPDATE fishing_cooldowns SET last_fish = ? WHERE user_id = ?', (now, user_id))
         conn.commit()
         
-        emojis = {'Мусор': '🗑️', 'Обычная': '🐟', 'Необычная': '🐠', 'Редкая': '🐡', 'Супер-редкая': '🐋', 'Эпическая': '🐉', 'Мифическая': '🌟', 'Легендарная': '💫', 'Трофейная': '🏆'}
+        rarity_emojis = {'Мусор': '🗑️', 'Обычная': '🐟', 'Необычная': '🐠', 'Редкая': '🐡', 'Супер-редкая': '🐋', 'Эпическая': '🐉', 'Мифическая': '🌟', 'Легендарная': '💫', 'Трофейная': '🏆'}
         
-        await interaction.response.edit_message(
-            content=f'{emojis.get(fish["rarity"], "🐟")} Ты поймал **{fish["name"]}**!\n'
-                    f'📊 Редкость: **{fish["rarity"]}**\n'
-                    f'💰 Цена: **{fish["value"]}** монет\n'
-                    f'⏳ Следующая рыбалка через 30 сек',
-            view=self
+        embed = discord.Embed(
+            title='🎣 РЕЗУЛЬТАТ РЫБАЛКИ',
+            description=f'{rarity_emojis.get(fish["rarity"], "🐟")} Ты поймал **{fish["name"]}**!',
+            color=discord.Color.blue()
         )
+        embed.add_field(name='📊 Редкость', value=fish["rarity"], inline=True)
+        embed.add_field(name='💰 Цена', value=f'{fish["value"]} монет', inline=True)
+        embed.add_field(name='📝 Описание', value=fish.get('desc', 'Нет описания'), inline=False)
+        embed.set_footer(text='⏳ Следующая рыбалка через 20 секунд')
+        
+        await interaction.response.edit_message(embed=embed, view=self)
 
     @discord.ui.button(label='🏪 Магазин рыб', style=discord.ButtonStyle.blurple)
     async def fish_shop_button(self, interaction, button):
@@ -744,17 +866,10 @@ class FishingView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-class FishShopView(View):
+class FishShopView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.update_view()
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def update_view(self):
         self.clear_items()
@@ -762,7 +877,9 @@ class FishShopView(View):
         desc = "**🎣 УДОЧКИ**\n"
         for name, data in ROD_RARITIES.items():
             dur = ROD_DURABILITY[name]
-            desc += f'• **{name}** — {data["price"]} монет (прочность: {"∞" if dur == float("inf") else dur})\n'
+            desc += f'• **{name}** — {data["price"]} монет\n'
+            desc += f'  📝 {data["desc"]}\n'
+            desc += f'  🔧 Прочность: {"∞" if dur == float("inf") else dur}\n\n'
         
         desc += "\n**🐟 ТВОЯ РЫБА**\n"
         inv = get_inventory(self.user_id)
@@ -772,6 +889,7 @@ class FishShopView(View):
                 fd = next((f for f in FISH if f['name'] == name), None)
                 if fd:
                     desc += f'• **{name}** — {qty} шт. (цена: {fd["value"]} монет)\n'
+                    desc += f'  📝 {fd.get("desc", "Нет описания")}\n\n'
         else:
             desc += 'У тебя нет рыбы! 🎣\n'
         
@@ -848,20 +966,9 @@ class FishShopView(View):
     async def back_callback(self, interaction):
         await interaction.response.edit_message(content='🎣 **РЫБАЛКА**', view=FishingView(self.user_id))
 
-# ===============================
-# ШАХТА
-# ===============================
-
-class MineView(View):
+class MineView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
+        super().__init__(user_id, timeout=300)
 
     @discord.ui.button(label='⛏️ Копать', style=discord.ButtonStyle.green)
     async def mine_button(self, interaction, button):
@@ -891,16 +998,22 @@ class MineView(View):
             ore = get_ore_with_pickaxe(pickaxe)
             ores.append(ore)
             add_item_to_inventory(user_id, ore['name'], 1)
+            update_mine_stat(user_id, ore['name'])
         
         cursor.execute('UPDATE mine_cooldowns SET last_mine = ? WHERE user_id = ?', (now, user_id))
         conn.commit()
         
-        emojis = {'Мусор': '🗑️', 'Обычная': '🪨', 'Необычная': '💎', 'Редкая': '🔮', 'Супер-редкая': '💠', 'Эпическая': '⚡', 'Мифическая': '🌟', 'Легендарная': '💫', 'Трофейная': '🏆'}
+        rarity_emojis = {'Мусор': '🗑️', 'Обычная': '🪨', 'Необычная': '💎', 'Редкая': '🔮', 'Супер-редкая': '💠', 'Эпическая': '⚡', 'Мифическая': '🌟', 'Легендарная': '💫', 'Трофейная': '🏆'}
         
-        desc = '\n'.join([f"{emojis.get(o['rarity'], '🪨')} {o['name']} ({o['rarity']}) — {o['value']} монет" for o in ores])
+        embed = discord.Embed(title='⛏️ РЕЗУЛЬТАТ ДОБЫЧИ', color=discord.Color.gold())
+        desc = ""
+        for ore in ores:
+            desc += f"{rarity_emojis.get(ore['rarity'], '🪨')} **{ore['name']}** ({ore['rarity']})\n"
+            desc += f"  📝 {ore.get('desc', 'Нет описания')}\n"
+            desc += f"  💰 {ore['value']} монет\n\n"
+        
+        embed.description = desc
         total = sum(o['value'] for o in ores)
-        
-        embed = discord.Embed(title='⛏️ РЕЗУЛЬТАТ ДОБЫЧИ', description=desc, color=discord.Color.gold())
         embed.add_field(name='💰 Общая ценность', value=f'{total} монет', inline=True)
         embed.add_field(name='📦 Всего предметов', value=f'{len(ores)} шт.', inline=True)
         embed.set_footer(text='⏳ Следующая добыча через 1 минуту')
@@ -914,17 +1027,10 @@ class MineView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-class OreShopView(View):
+class OreShopView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.update_view()
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def update_view(self):
         self.clear_items()
@@ -932,7 +1038,9 @@ class OreShopView(View):
         desc = "**⛏️ КИРКИ**\n"
         for name, data in PICKAXE_RARITIES.items():
             dur = PICKAXE_DURABILITY[name]
-            desc += f'• **{name}** — {data["price"]} монет (прочность: {"∞" if dur == float("inf") else dur})\n'
+            desc += f'• **{name}** — {data["price"]} монет\n'
+            desc += f'  📝 {data["desc"]}\n'
+            desc += f'  🔧 Прочность: {"∞" if dur == float("inf") else dur}\n\n'
         
         desc += "\n**💎 ТВОИ РУДЫ**\n"
         inv = get_inventory(self.user_id)
@@ -942,6 +1050,7 @@ class OreShopView(View):
                 od = next((o for o in ORES if o['name'] == name), None)
                 if od:
                     desc += f'• **{name}** — {qty} шт. (цена: {od["value"]} монет)\n'
+                    desc += f'  📝 {od.get("desc", "Нет описания")}\n\n'
         else:
             desc += 'У тебя нет руд! ⛏️\n'
         
@@ -1018,20 +1127,9 @@ class OreShopView(View):
     async def back_callback(self, interaction):
         await interaction.response.edit_message(content='⛏️ **ШАХТА**', view=MineView(self.user_id))
 
-# ===============================
-# ОХОТА
-# ===============================
-
-class HuntingMainView(View):
+class HuntingMainView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
+        super().__init__(user_id, timeout=300)
 
     @discord.ui.button(label='🏹 Пойти на охоту', style=discord.ButtonStyle.green)
     async def hunt_button(self, interaction, button):
@@ -1040,8 +1138,8 @@ class HuntingMainView(View):
         res = cursor.fetchone()
         now = int(time.time())
         
-        if res and now - res[0] < 1800:
-            rem = 1800 - (now - res[0])
+        if res and now - res[0] < 900:
+            rem = 900 - (now - res[0])
             m, s = rem // 60, rem % 60
             await interaction.response.edit_message(content=f'⏳ Подожди ещё **{m} мин {s} сек**', view=self)
             return
@@ -1061,7 +1159,6 @@ class HuntingMainView(View):
         trophy = get_trophy_quality()
         value = ANIMALS[animal][trophy]
         
-        # Бонус камуфляжа
         if camo_bonus > 0 and random.randint(1, 100) <= camo_bonus:
             trophy_rank = ['bronze', 'silver', 'gold', 'diamond']
             idx = trophy_rank.index(trophy)
@@ -1081,6 +1178,7 @@ class HuntingMainView(View):
         
         update_weapon_quality(user_id, weapon, quality, new_durability)
         add_item_to_inventory(user_id, f"{animal} ({trophy.capitalize()})", 1)
+        update_hunt_stat(user_id, trophy)
         cursor.execute('UPDATE hunting_cooldowns SET last_hunt = ? WHERE user_id = ?', (now, user_id))
         conn.commit()
         
@@ -1089,16 +1187,18 @@ class HuntingMainView(View):
         
         embed = discord.Embed(
             title='🏹 РЕЗУЛЬТАТ ОХОТЫ',
-            description=f'🔫 **{weapon}** {quality_emojis[quality]} {WEAPON_QUALITY[quality]["name"]}\n'
-                        f'🎯 Цель: **{animal}**\n'
-                        f'🏆 Трофей: {trophy_emojis[trophy]} **{trophy.capitalize()}**\n'
-                        f'💰 Ценность: **{final_value}** монет',
             color=discord.Color.gold()
         )
+        desc = f'🔫 **{weapon}** {quality_emojis[quality]} {WEAPON_QUALITY[quality]["name"]}\n'
+        desc += f'🎯 Цель: **{animal}** — {ANIMALS[animal]["desc"]}\n'
+        desc += f'🏆 Трофей: {trophy_emojis[trophy]} **{trophy.capitalize()}**\n'
+        desc += f'💰 Ценность: **{final_value}** монет'
+        embed.description = desc
+        
         if camo_type != 'none':
             embed.add_field(name='🎨 Камуфляж', value=f'{CAMOUFLAGE_TYPES[camo_type]["name"]} (+{camo_bonus}%)', inline=True)
         embed.add_field(name='🔧 Прочность', value=f'{new_durability}%', inline=True)
-        embed.set_footer(text='⏳ Следующая охота через 30 минут')
+        embed.set_footer(text='⏳ Следующая охота через 15 минут')
         await interaction.response.edit_message(embed=embed, view=self)
 
     @discord.ui.button(label='🏪 Магазин охоты', style=discord.ButtonStyle.blurple)
@@ -1115,74 +1215,78 @@ class HuntingMainView(View):
             txt = ""
             for name, quality, dur in weapons:
                 q = WEAPON_QUALITY[quality]
-                txt += f'🔫 {name}\n  {q["emoji"]} {q["name"]}\n  🔧 {dur}%\n'
+                txt += f'🔫 **{name}**\n'
+                txt += f'  {q["emoji"]} {q["name"]} — {q["desc"]}\n'
+                txt += f'  🔧 Прочность: {dur}%\n\n'
             embed.add_field(name='🔫 Оружие', value=txt, inline=False)
         else:
             embed.add_field(name='🔫 Оружие', value='❌ Нет оружия', inline=False)
         
         camo_type, bonus = get_camouflage(self.user_id)
-        embed.add_field(name='🎨 Камуфляж', value=f'{CAMOUFLAGE_TYPES[camo_type]["name"]} (+{bonus}%)', inline=True)
+        camo_data = CAMOUFLAGE_TYPES[camo_type]
+        embed.add_field(name='🎨 Камуфляж', value=f'{camo_data["emoji"]} {camo_data["name"]} (+{bonus}%)\n{camo_data["desc"]}', inline=True)
         
-        back = Button(label='🔙 Назад', style=discord.ButtonStyle.red, custom_id='back')
-        back.callback = self.back_callback
+        # Добавляем кнопку назад
+        back = Button(label='🔙 Назад', style=discord.ButtonStyle.red, custom_id='back_equip')
+        back.callback = self.back_equip_callback
         self.add_item(back)
         await interaction.response.edit_message(embed=embed, view=self)
+
+    async def back_equip_callback(self, interaction):
+        await interaction.response.edit_message(content='🏹 **ОХОТА**', view=HuntingMainView(self.user_id))
 
     @discord.ui.button(label='🔙 Назад', style=discord.ButtonStyle.red)
     async def back_callback(self, interaction, button):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-class HuntingShopView(View):
+class HuntingShopView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.update_view()
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def update_view(self):
         self.clear_items()
         embed = discord.Embed(title='🏪 **МАГАЗИН ОХОТЫ**', color=discord.Color.green())
         
-        # Оружие
         desc = "**🔫 ОРУЖИЕ**\n"
         for name, data in HUNTING_WEAPONS.items():
-            desc += f'• **{name}** — {data["price"]} монет (Класс: {data["class"]})\n'
+            desc += f'• **{name}** — {data["price"]} монет\n'
+            desc += f'  📊 Класс: {data["class"]}\n'
+            desc += f'  📝 {data["desc"]}\n'
+            desc += f'  🎯 Цель: {", ".join(data["target"])}\n\n'
         
-        # Камуфляжи
-        desc += "\n**🎨 КАМУФЛЯЖИ**\n"
+        desc += "**🎨 КАМУФЛЯЖИ**\n"
         for key, data in CAMOUFLAGE_TYPES.items():
             if key != 'none':
-                desc += f'• {data["name"]} — {data["price"]} монет (+{data["bonus"]}%)\n'
+                desc += f'• {data["emoji"]} {data["name"]} — {data["price"]} монет\n'
+                desc += f'  📝 {data["desc"]}\n'
+                desc += f'  📊 Бонус: +{data["bonus"]}%\n\n'
         
-        # Комплекты
-        desc += "\n**🔧 КОМПЛЕКТЫ ДЛЯ ЧИСТКИ**\n"
+        desc += "**🔧 КОМПЛЕКТЫ ДЛЯ ЧИСТКИ**\n"
         for key, data in CLEANING_KITS.items():
-            desc += f'• {data["name"]} — {data["price"]} монет (+{data["repair"]}% прочности)\n'
+            desc += f'• {data["emoji"]} {data["name"]} — {data["price"]} монет\n'
+            desc += f'  📝 {data["desc"]}\n'
+            desc += f'  📊 Восстанавливает: {data["repair"]}% прочности\n\n'
         
         embed.description = desc
         embed.set_footer(text='Нажми на кнопку для покупки')
         
         # Кнопки оружия
         for name in HUNTING_WEAPONS:
-            btn = Button(label=f'🔫 {name}', style=discord.ButtonStyle.secondary, custom_id=f'hunt_weapon_{name}')
+            btn = Button(label=f'{HUNTING_WEAPONS[name]["emoji"]} {name}', style=discord.ButtonStyle.secondary, custom_id=f'hunt_weapon_{name}')
             btn.callback = self.buy_weapon
             self.add_item(btn)
         
         # Кнопки камуфляжей
         for key in CAMOUFLAGE_TYPES:
             if key != 'none':
-                btn = Button(label=f'🎨 {key.capitalize()}', style=discord.ButtonStyle.secondary, custom_id=f'hunt_camo_{key}')
+                btn = Button(label=f'{CAMOUFLAGE_TYPES[key]["emoji"]} {key.capitalize()}', style=discord.ButtonStyle.secondary, custom_id=f'hunt_camo_{key}')
                 btn.callback = self.buy_camo
                 self.add_item(btn)
         
         # Кнопки комплектов
         for key in CLEANING_KITS:
-            btn = Button(label=f'🔧 {key.capitalize()}', style=discord.ButtonStyle.secondary, custom_id=f'hunt_clean_{key}')
+            btn = Button(label=f'{CLEANING_KITS[key]["emoji"]} {key.capitalize()}', style=discord.ButtonStyle.secondary, custom_id=f'hunt_clean_{key}')
             btn.callback = self.buy_clean
             self.add_item(btn)
         
@@ -1265,20 +1369,9 @@ class HuntingShopView(View):
     async def back_callback(self, interaction):
         await interaction.response.edit_message(content='🏹 **ОХОТА**', view=HuntingMainView(self.user_id))
 
-# ===============================
-# ЗАВОД
-# ===============================
-
-class FactoryView(View):
+class FactoryView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
+        super().__init__(user_id, timeout=300)
 
     @discord.ui.button(label='🏭 Работать', style=discord.ButtonStyle.green)
     async def work_button(self, interaction, button):
@@ -1287,44 +1380,42 @@ class FactoryView(View):
         res = cursor.fetchone()
         now = int(time.time())
         
-        if res and now - res[0] < 1800:
-            rem = 1800 - (now - res[0])
-            m, s = rem // 60, rem % 60
-            await interaction.response.edit_message(content=f'⏳ Подожди ещё **{m} мин {s} сек**', view=self)
+        if res and now - res[0] < 30:
+            rem = 30 - (now - res[0])
+            await interaction.response.edit_message(content=f'⏳ Подожди ещё **{rem} сек**', view=self)
             return
         
         salary = random.randint(20, 60)
         set_balance(user_id, get_balance(user_id) + salary)
-        cursor.execute('UPDATE cooldowns SET last_claim = ? WHERE user_id = ?', (now, user_id))
+        
+        cursor.execute('SELECT total_earned FROM cooldowns WHERE user_id = ?', (user_id,))
+        res2 = cursor.fetchone()
+        if res2:
+            cursor.execute('UPDATE cooldowns SET total_earned = ?, last_claim = ? WHERE user_id = ?', 
+                         (res2[0] + salary, now, user_id))
+        else:
+            cursor.execute('INSERT INTO cooldowns (user_id, total_earned, last_claim) VALUES (?, ?, ?)',
+                         (user_id, salary, now))
         conn.commit()
         
         embed = discord.Embed(
             title='🏭 РАБОТА НА ЗАВОДЕ',
-            description=f'Ты отработал смену и получил **{salary}** монет!\n💰 Баланс: **{get_balance(user_id)}**',
+            description=f'Ты отработал смену и получил **{salary}** монет!',
             color=discord.Color.blue()
         )
-        embed.set_footer(text='⏳ Следующая смена через 30 минут')
+        embed.add_field(name='💰 Заработано за всё время', value=f'{cursor.execute("SELECT total_earned FROM cooldowns WHERE user_id = ?", (user_id,)).fetchone()[0]} монет', inline=True)
+        embed.add_field(name='💰 Текущий баланс', value=f'{get_balance(user_id)} монет', inline=True)
+        embed.set_footer(text='⏳ Следующая смена через 30 секунд')
         await interaction.response.edit_message(embed=embed, view=self)
 
     @discord.ui.button(label='🔙 Назад', style=discord.ButtonStyle.red)
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-# ===============================
-# МАГАЗИН (ОБЫЧНЫЙ)
-# ===============================
-
-class ShopView(View):
+class ShopView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.update_view()
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def update_view(self):
         self.clear_items()
@@ -1337,10 +1428,11 @@ class ShopView(View):
         else:
             desc = ""
             for name, price, desc_text in items:
-                desc += f'• **{name}** — {price} монет'
+                desc += f'• **{name}** — {price} монет\n'
                 if desc_text:
-                    desc += f' ({desc_text})'
-                desc += '\n'
+                    desc += f'  📝 {desc_text}\n\n'
+                else:
+                    desc += '\n'
             embed.description = desc
         
         for name, price, desc_text in items:
@@ -1374,21 +1466,10 @@ class ShopView(View):
     async def back_callback(self, interaction):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-# ===============================
-# ИНВЕНТАРЬ
-# ===============================
-
-class InventoryView(View):
+class InventoryView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.update_view()
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def update_view(self):
         self.clear_items()
@@ -1427,11 +1508,32 @@ class InventoryView(View):
         qty, dur = res
         
         embed = discord.Embed(title=f'🎒 {name}', color=discord.Color.blue())
-        embed.add_field(name='Количество', value=f'{qty} шт.', inline=True)
+        embed.add_field(name='📦 Количество', value=f'{qty} шт.', inline=True)
         if dur != -1:
-            embed.add_field(name='Прочность', value=f'{dur} использований', inline=True)
+            embed.add_field(name='🔧 Прочность', value=f'{dur} использований', inline=True)
         
-        # Проверяем цену продажи
+        # Ищем описание
+        desc = None
+        for fish in FISH:
+            if fish['name'] == name:
+                desc = fish.get('desc', 'Рыба')
+                break
+        for ore in ORES:
+            if ore['name'] == name:
+                desc = ore.get('desc', 'Руда')
+                break
+        for rod in ROD_RARITIES:
+            if rod == name:
+                desc = ROD_RARITIES[rod].get('desc', 'Удочка')
+                break
+        for pick in PICKAXE_RARITIES:
+            if pick == name:
+                desc = PICKAXE_RARITIES[pick].get('desc', 'Кирка')
+                break
+        
+        if desc:
+            embed.add_field(name='📝 Описание', value=desc, inline=False)
+        
         price = None
         fish_data = next((f for f in FISH if f['name'] == name), None)
         if fish_data:
@@ -1455,20 +1557,13 @@ class InventoryView(View):
     async def back_callback(self, interaction):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-class ItemActionView(View):
+class ItemActionView(BaseView):
     def __init__(self, user_id, item_name, quantity, price, parent_view):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.item_name = item_name
         self.quantity = quantity
         self.price = price
         self.parent_view = parent_view
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     @discord.ui.button(label='💰 Продать', style=discord.ButtonStyle.green)
     async def sell_button(self, interaction, button):
@@ -1499,20 +1594,9 @@ class ItemActionView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(embed=self.parent_view.message, view=self.parent_view)
 
-# ===============================
-# ПЕРЕДАЧА МОНЕТ
-# ===============================
-
-class TransferView(View):
+class TransferView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
+        super().__init__(user_id, timeout=300)
 
     @discord.ui.button(label='💸 Передать монеты', style=discord.ButtonStyle.green)
     async def transfer_button(self, interaction, button):
@@ -1522,21 +1606,10 @@ class TransferView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-# ===============================
-# КРАФТИНГ
-# ===============================
-
-class CraftingView(View):
+class CraftingView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.update_view()
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def update_view(self):
         self.clear_items()
@@ -1551,7 +1624,7 @@ class CraftingView(View):
                 for i in range(3, 11, 2):
                     if recipe[i] and recipe[i+1] > 0:
                         ingredients.append(f"{recipe[i]} x{recipe[i+1]}")
-                desc = f"📦 {recipe[1]} x{recipe[2]}\n📋 {', '.join(ingredients)}"
+                desc = f"📦 Результат: {recipe[1]} x{recipe[2]}\n📋 Ингредиенты: {', '.join(ingredients)}"
                 if recipe[11]:
                     desc += f"\n📝 {recipe[11]}"
                 embed.add_field(name=f"#{recipe[0]}", value=desc, inline=False)
@@ -1576,20 +1649,9 @@ class CraftingView(View):
     async def back_callback(self, interaction):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-# ===============================
-# СВАДЬБА
-# ===============================
-
-class MarriageMainView(View):
+class MarriageMainView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
+        super().__init__(user_id, timeout=300)
 
     @discord.ui.button(label='💍 Состояние брака', style=discord.ButtonStyle.green)
     async def status_button(self, interaction, button):
@@ -1616,11 +1678,10 @@ class MarriageMainView(View):
         
         embed = discord.Embed(title='💍 **СОСТОЯНИЕ БРАКА**', color=discord.Color.gold())
         embed.add_field(name='💕 Супруг/супруга', value=pname, inline=True)
-        embed.add_field(name='💍 Кольцо', value=f'{rd["name"]} (+{ring["bonus"]})', inline=True)
+        embed.add_field(name='💍 Кольцо', value=f'{rd["name"]} (+{ring["bonus"]})\n{rd["desc"]}', inline=True)
         embed.add_field(name='❤️ Очки любви', value=f'{love}', inline=True)
         embed.add_field(name='⏳ Вместе', value=f'{days} дн. {hours} ч.', inline=True)
         
-        # Достижения
         ach = []
         if duration >= 86400: ach.append('🎂 Первая годовщина')
         if duration >= 604800: ach.append('🌙 Медовый месяц')
@@ -1687,17 +1748,10 @@ class MarriageMainView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-class RingShopView(View):
+class RingShopView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.update_view()
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def update_view(self):
         self.clear_items()
@@ -1710,7 +1764,7 @@ class RingShopView(View):
             status = "✅ (активно)" if key == current['type'] else "📦"
             embed.add_field(
                 name=f'{data["name"]} {status}',
-                value=f'Бонус: +{data["bonus"]} к удаче\nЦена: {data["price"]} монет',
+                value=f'Бонус: +{data["bonus"]} к удаче\n📝 {data["desc"]}\n💰 Цена: {data["price"]} монет',
                 inline=True
             )
         
@@ -1761,21 +1815,10 @@ class RingShopView(View):
     async def back_callback(self, interaction):
         await interaction.response.edit_message(content='💍 **СВАДЕБНАЯ СИСТЕМА**', view=MarriageMainView(self.user_id))
 
-# ===============================
-# КАЗИНО
-# ===============================
-
-class CasinoView(View):
+class CasinoView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.update_view()
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def update_view(self):
         self.clear_items()
@@ -1790,13 +1833,13 @@ class CasinoView(View):
         )
         
         games = [
-            ('🎰 Слоты', SlotsView),
-            ('♠️ Блэкджек', BlackjackView),
-            ('🎯 Рулетка', RouletteView),
-            ('🎲 Крэпс', CrapsView)
+            ('🎰 Слоты', SlotsView, 'Крути барабаны и выигрывай!'),
+            ('♠️ Блэкджек', BlackjackView, 'Собери 21 очко и победи дилера!'),
+            ('🎯 Рулетка', RouletteView, 'Ставь на цвет или число!'),
+            ('🎲 Крэпс', CrapsView, 'Бросай кости и выигрывай!')
         ]
         
-        for name, view_class in games:
+        for name, view_class, desc in games:
             btn = Button(label=name, style=discord.ButtonStyle.secondary, custom_id=f'casino_{name}')
             btn.callback = self.game_callback
             self.add_item(btn)
@@ -1821,22 +1864,11 @@ class CasinoView(View):
     async def back_callback(self, interaction):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
-# ===============================
-# СЛОТЫ
-# ===============================
-
-class SlotsView(View):
+class SlotsView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.bet = 0
         self.reels = ['🍒', '🍋', '🍊', '🍇', '🔔', '💎', '7️⃣']
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def spin(self):
         return [random.choice(self.reels) for _ in range(3)]
@@ -1887,6 +1919,7 @@ class SlotsView(View):
         win = self.bet * mult
         if win > 0:
             set_balance(self.user_id, get_balance(self.user_id) + win)
+        update_casino_stat(self.user_id, self.bet, win)
         embed = discord.Embed(title='🎰 СЛОТЫ', description=' | '.join(reels), color=discord.Color.gold())
         if win > 0:
             embed.add_field(name='🎉 ВЫИГРЫШ!', value=f'+{win} монет (x{mult})', inline=True)
@@ -1899,24 +1932,13 @@ class SlotsView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🎰 **КАЗИНО**', view=CasinoView(self.user_id))
 
-# ===============================
-# БЛЭКДЖЕК
-# ===============================
-
-class BlackjackView(View):
+class BlackjackView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.bet = 0
         self.player = []
         self.dealer = []
         self.state = 'betting'
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     def get_card(self):
         v = random.randint(1, 10)
@@ -1963,11 +1985,14 @@ class BlackjackView(View):
             if winner == 'player':
                 w = self.bet * 2
                 set_balance(self.user_id, get_balance(self.user_id) + w)
+                update_casino_stat(self.user_id, self.bet, w)
                 embed.add_field(name='💰 Выигрыш', value=f'+{w} монет', inline=True)
             elif winner == 'dealer':
+                update_casino_stat(self.user_id, self.bet, 0)
                 embed.add_field(name='💰 Проигрыш', value=f'-{self.bet} монет', inline=True)
             else:
                 set_balance(self.user_id, get_balance(self.user_id) + self.bet)
+                update_casino_stat(self.user_id, self.bet, 0)
                 embed.add_field(name='💰 Возврат', value=f'{self.bet} монет', inline=True)
             embed.add_field(name='📊 Итог', value=result, inline=False)
         await interaction.response.edit_message(embed=embed, view=self)
@@ -2051,21 +2076,10 @@ class BlackjackView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🎰 **КАЗИНО**', view=CasinoView(self.user_id))
 
-# ===============================
-# РУЛЕТКА
-# ===============================
-
-class RouletteView(View):
+class RouletteView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.bet = 0
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     @discord.ui.button(label='💰 10', style=discord.ButtonStyle.green)
     async def bet_10(self, interaction, button):
@@ -2101,17 +2115,10 @@ class RouletteView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🎰 **КАЗИНО**', view=CasinoView(self.user_id))
 
-class RouletteChoiceView(View):
+class RouletteChoiceView(BaseView):
     def __init__(self, user_id, bet):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.bet = bet
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     @discord.ui.button(label='🔴 Красное', style=discord.ButtonStyle.danger)
     async def red(self, interaction, button):
@@ -2133,9 +2140,11 @@ class RouletteChoiceView(View):
         if choice == color:
             w = self.bet * 2
             set_balance(self.user_id, get_balance(self.user_id) + w)
+            update_casino_stat(self.user_id, self.bet, w)
             embed.description = f'🎉 Выпало **{num}** ({color})! Выигрыш: {w} монет!'
             embed.color = discord.Color.green()
         else:
+            update_casino_stat(self.user_id, self.bet, 0)
             embed.description = f'😔 Выпало **{num}** ({color})! Проигрыш: {self.bet} монет.'
             embed.color = discord.Color.red()
         embed.add_field(name='💰 Баланс', value=f'{get_balance(self.user_id)} монет', inline=True)
@@ -2162,9 +2171,11 @@ class RouletteNumberModal(Modal, title='🎯 Выбери число'):
             if num == result:
                 w = self.bet * 36
                 set_balance(self.user_id, get_balance(self.user_id) + w)
+                update_casino_stat(self.user_id, self.bet, w)
                 embed.description = f'🎉 Выпало **{result}**! Выигрыш: {w} монет!'
                 embed.color = discord.Color.gold()
             else:
+                update_casino_stat(self.user_id, self.bet, 0)
                 embed.description = f'😔 Выпало **{result}**! Проигрыш: {self.bet} монет.'
                 embed.color = discord.Color.red()
             embed.add_field(name='💰 Баланс', value=f'{get_balance(self.user_id)} монет', inline=True)
@@ -2173,22 +2184,11 @@ class RouletteNumberModal(Modal, title='🎯 Выбери число'):
             embed = discord.Embed(title='❌ Ошибка', description='Введи корректное число!', color=discord.Color.red())
             await interaction.response.edit_message(embed=embed, view=RouletteView(self.user_id))
 
-# ===============================
-# КРЭПС
-# ===============================
-
-class CrapsView(View):
+class CrapsView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.bet = 0
         self.point = 0
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     @discord.ui.button(label='💰 10', style=discord.ButtonStyle.green)
     async def bet_10(self, interaction, button):
@@ -2222,9 +2222,11 @@ class CrapsView(View):
         if total in [7, 11]:
             w = self.bet * 2
             set_balance(self.user_id, get_balance(self.user_id) + w)
+            update_casino_stat(self.user_id, self.bet, w)
             embed.description += f'\n🎉 Выигрыш: {w} монет!'
             embed.color = discord.Color.green()
         elif total in [2, 3, 12]:
+            update_casino_stat(self.user_id, self.bet, 0)
             embed.description += f'\n😔 Проигрыш: {self.bet} монет.'
             embed.color = discord.Color.red()
         else:
@@ -2242,18 +2244,11 @@ class CrapsView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🎰 **КАЗИНО**', view=CasinoView(self.user_id))
 
-class CrapsPointView(View):
+class CrapsPointView(BaseView):
     def __init__(self, user_id, bet, point):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
         self.bet = bet
         self.point = point
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
 
     @discord.ui.button(label='🎲 Бросить ещё раз', style=discord.ButtonStyle.green)
     async def roll_again(self, interaction, button):
@@ -2263,9 +2258,11 @@ class CrapsPointView(View):
         if total == self.point:
             w = self.bet * 2
             set_balance(self.user_id, get_balance(self.user_id) + w)
+            update_casino_stat(self.user_id, self.bet, w)
             embed.description += f'\n🎉 Выигрыш: {w} монет!'
             embed.color = discord.Color.green()
         elif total == 7:
+            update_casino_stat(self.user_id, self.bet, 0)
             embed.description += f'\n😔 Проигрыш: {self.bet} монет.'
             embed.color = discord.Color.red()
         else:
@@ -2281,14 +2278,9 @@ class CrapsPointView(View):
     async def back_button(self, interaction, button):
         await interaction.response.edit_message(content='🎰 **КАЗИНО**', view=CasinoView(self.user_id))
 
-# ===============================
-# АДМИН-МЕНЮ
-# ===============================
-
-class AdminMenuView(View):
+class AdminMenuView(BaseView):
     def __init__(self, user_id):
-        super().__init__(timeout=300)
-        self.user_id = user_id
+        super().__init__(user_id, timeout=300)
 
     async def interaction_check(self, interaction):
         if interaction.user.id != self.user_id:
@@ -2303,7 +2295,8 @@ class AdminMenuView(View):
     async def add_item(self, interaction, button):
         await interaction.response.send_message(
             '📝 `!создать_предмет Название 100`\n'
-            'Пример: `!создать_предмет Золотой слиток 500`',
+            'Пример: `!создать_предмет Золотой слиток 500`\n\n'
+            '📊 Создаёт новый предмет в магазине',
             ephemeral=True
         )
 
@@ -2311,7 +2304,8 @@ class AdminMenuView(View):
     async def delete_item(self, interaction, button):
         await interaction.response.send_message(
             '📝 `!удалить_предмет Название`\n'
-            'Пример: `!удалить_предмет Золотой слиток`',
+            'Пример: `!удалить_предмет Золотой слиток`\n\n'
+            '🗑️ Удаляет предмет из магазина',
             ephemeral=True
         )
 
@@ -2319,7 +2313,8 @@ class AdminMenuView(View):
     async def give_money(self, interaction, button):
         await interaction.response.send_message(
             '📝 `!выдать @пользователь 1000`\n'
-            'Пример: `!выдать @Имя 500`',
+            'Пример: `!выдать @Имя 500`\n\n'
+            '💸 Выдаёт монеты указанному пользователю',
             ephemeral=True
         )
 
@@ -2327,7 +2322,8 @@ class AdminMenuView(View):
     async def take_money(self, interaction, button):
         await interaction.response.send_message(
             '📝 `!забрать @пользователь 500`\n'
-            'Пример: `!забрать @Имя 100`',
+            'Пример: `!забрать @Имя 100`\n\n'
+            '💰 Забирает монеты у пользователя',
             ephemeral=True
         )
 
@@ -2336,7 +2332,8 @@ class AdminMenuView(View):
         await interaction.response.send_message(
             '📝 **Создать:** `!создать_крафт Результат | Кол-во | Ингр1:Кол-во | Ингр2:Кол-во`\n'
             '📝 **Удалить:** `!удалить_крафт ID`\n'
-            '📝 **Список:** `!список_крафтов`',
+            '📝 **Список:** `!список_крафтов`\n\n'
+            '🔨 Управление рецептами крафта',
             ephemeral=True
         )
 
@@ -2356,6 +2353,184 @@ class AdminMenuView(View):
         await interaction.response.edit_message(content='🏠 **ГЛАВНОЕ МЕНЮ**', view=MainMenuView(self.user_id))
 
 # ===============================
+# КЛАССЫ ДЛЯ ПОДТВЕРЖДЕНИЯ
+# ===============================
+
+class WipeConfirmView(BaseView):
+    def __init__(self, user_id):
+        super().__init__(user_id, timeout=60)
+
+    @discord.ui.button(label='✅ Подтвердить', style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction, button):
+        tables = ['users', 'inventory', 'shop', 'cooldowns', 'fishing_cooldowns', 'mine_cooldowns',
+                  'hunting_cooldowns', 'hunting_weapons', 'hunting_camouflage', 'crafting_recipes',
+                  'marriages', 'marriage_rings', 'marriage_proposals', 'marriage_gifts',
+                  'blackjack_games', 'slot_cooldowns', 'casino_stats', 'divorce_stats']
+        for t in tables:
+            try:
+                cursor.execute(f'DELETE FROM {t}')
+            except:
+                pass
+        conn.commit()
+        embed = discord.Embed(title='🗑️ **ВАЙП ВЫПОЛНЕН!**',
+                              description='Все данные полностью очищены!', color=discord.Color.green())
+        await interaction.response.edit_message(embed=embed, view=None)
+
+    @discord.ui.button(label='❌ Отмена', style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction, button):
+        embed = discord.Embed(title='❌ **ВАЙП ОТМЕНЁН**', description='Данные не были затронуты.', color=discord.Color.blue())
+        await interaction.response.edit_message(embed=embed, view=None)
+
+# ===============================
+# КЛАСС ДЛЯ ПРЕДЛОЖЕНИЯ БРАКА
+# ===============================
+
+class MarriageProposalView(BaseView):
+    def __init__(self, from_user, to_user):
+        super().__init__(to_user, timeout=300)
+        self.from_user = from_user
+        self.to_user = to_user
+
+    @discord.ui.button(label='💕 Принять', style=discord.ButtonStyle.green)
+    async def accept(self, interaction, button):
+        bal = get_balance(self.from_user)
+        if bal < 5000:
+            await interaction.response.send_message(f'❌ У <@{self.from_user}> недостаточно монет! Нужно 5000.', ephemeral=True)
+            return
+        set_balance(self.from_user, bal - 5000)
+        cursor.execute('INSERT INTO marriages (user1_id, user2_id, marriage_date, love_points) VALUES (?, ?, ?, ?)',
+                       (self.from_user, self.to_user, int(time.time()), 0))
+        conn.commit()
+        cursor.execute('UPDATE marriage_proposals SET status = "accepted" WHERE from_user = ? AND to_user = ?',
+                       (self.from_user, self.to_user))
+        conn.commit()
+        update_marriage_ring(self.from_user, 'bronze')
+        update_marriage_ring(self.to_user, 'bronze')
+        embed = discord.Embed(
+            title='💕 **ПОЗДРАВЛЯЕМ С БРАКОМ!**',
+            description=f'{interaction.user.mention} и <@{self.from_user}> теперь муж и жена! 💕',
+            color=discord.Color.gold()
+        )
+        embed.add_field(name='💍 Кольца', value='Бронзовые кольца (можно улучшить)', inline=True)
+        await interaction.response.edit_message(embed=embed, view=None)
+
+    @discord.ui.button(label='❌ Отказать', style=discord.ButtonStyle.red)
+    async def decline(self, interaction, button):
+        cursor.execute('UPDATE marriage_proposals SET status = "declined" WHERE from_user = ? AND to_user = ?',
+                       (self.from_user, self.to_user))
+        conn.commit()
+        embed = discord.Embed(title='❌ **ПРЕДЛОЖЕНИЕ ОТКЛОНЕНО**',
+                              description=f'{interaction.user.mention} отклонил(а) предложение брака.',
+                              color=discord.Color.red())
+        await interaction.response.edit_message(embed=embed, view=None)
+
+# ===============================
+# ГЛАВНОЕ МЕНЮ
+# ===============================
+
+class MainMenuView(BaseView):
+    def __init__(self, user_id):
+        super().__init__(user_id, timeout=300)
+
+    @discord.ui.button(label='💰 Баланс', style=discord.ButtonStyle.green)
+    async def balance_button(self, interaction, button):
+        bal = get_balance(self.user_id)
+        embed = discord.Embed(
+            title='💰 **ТВОЙ БАЛАНС**',
+            description=f'У тебя **{bal}** монет 💰\n\nПродолжай зарабатывать!\n'
+                        f'💰 Используй команды: !работа, !рыбалка, !шахта',
+            color=discord.Color.green()
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @discord.ui.button(label='🎣 Рыбалка', style=discord.ButtonStyle.blurple)
+    async def fishing_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='🎣 **РЫБАЛКА**\n⏳ Кулдаун: 20 секунд\n🐟 Лови рыбу, продавай и богатей!',
+            view=FishingView(self.user_id)
+        )
+
+    @discord.ui.button(label='⛏️ Шахта', style=discord.ButtonStyle.blurple)
+    async def mine_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='⛏️ **ШАХТА**\n⏳ Кулдаун: 1 минута\n💎 Добывай руду и становись богаче!',
+            view=MineView(self.user_id)
+        )
+
+    @discord.ui.button(label='🏹 Охота', style=discord.ButtonStyle.blurple)
+    async def hunting_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='🏹 **ОХОТА**\n⏳ Кулдаун: 15 минут\n🏆 Охотись на дичь и получай трофеи!',
+            view=HuntingMainView(self.user_id)
+        )
+
+    @discord.ui.button(label='🏭 Завод', style=discord.ButtonStyle.gray)
+    async def factory_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='🏭 **ЗАВОД**\n⏳ Кулдаун: 30 секунд\n🔧 Работай и получай стабильный доход!',
+            view=FactoryView(self.user_id)
+        )
+
+    @discord.ui.button(label='🏪 Магазин', style=discord.ButtonStyle.blurple)
+    async def shop_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='🛒 **МАГАЗИН**\n📦 Покупай нужные предметы!',
+            view=ShopView(self.user_id)
+        )
+
+    @discord.ui.button(label='💍 Свадьба', style=discord.ButtonStyle.blurple)
+    async def marriage_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='💍 **СВАДЕБНАЯ СИСТЕМА**\n💕 Найди свою любовь!',
+            view=MarriageMainView(self.user_id)
+        )
+
+    @discord.ui.button(label='🔨 Крафтинг', style=discord.ButtonStyle.gray)
+    async def crafting_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='🔨 **КРАФТИНГ**\n🔧 Создавай новые предметы из ресурсов!',
+            view=CraftingView(self.user_id)
+        )
+
+    @discord.ui.button(label='🎒 Инвентарь', style=discord.ButtonStyle.gray)
+    async def inventory_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='🎒 **ИНВЕНТАРЬ**\n📦 Все твои предметы в одном месте!',
+            view=InventoryView(self.user_id)
+        )
+
+    @discord.ui.button(label='🎰 Казино', style=discord.ButtonStyle.blurple)
+    async def casino_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='🎰 **КАЗИНО**\n🎲 Рискни и выиграй!',
+            view=CasinoView(self.user_id)
+        )
+
+    @discord.ui.button(label='💸 Передать', style=discord.ButtonStyle.gray)
+    async def transfer_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='💸 **ПЕРЕДАТЬ МОНЕТЫ**\n💎 Делись богатством с друзьями!',
+            view=TransferView(self.user_id)
+        )
+
+    @discord.ui.button(label='🏆 Топы', style=discord.ButtonStyle.blurple)
+    async def top_button(self, interaction, button):
+        await interaction.response.edit_message(
+            content='🏆 **ТОПЫ**\n📊 Смотри кто богаче и круче!',
+            view=TopView(self.user_id)
+        )
+
+    @discord.ui.button(label='🔧 Админ', style=discord.ButtonStyle.danger)
+    async def admin_button(self, interaction, button):
+        if interaction.user.guild_permissions.administrator:
+            await interaction.response.edit_message(
+                content='🔧 **АДМИН-МЕНЮ**\n⚙️ Управление ботом',
+                view=AdminMenuView(self.user_id)
+            )
+        else:
+            await interaction.response.send_message('❌ У тебя нет прав администратора!', ephemeral=True)
+
+# ===============================
 # КОМАНДЫ
 # ===============================
 
@@ -2366,10 +2541,10 @@ async def меню(ctx):
         description=f'Здравствуй, {ctx.author.mention}!\n'
                     f'Добро пожаловать в уютную хижину!\n\n'
                     f'🐾 Здесь ты можешь:\n'
-                    f'• 🎣 Ловить рыбу\n'
-                    f'• ⛏️ Копать руду\n'
-                    f'• 🏹 Охотиться\n'
-                    f'• 🏭 Работать на заводе\n'
+                    f'• 🎣 Ловить рыбу (КД: 20 сек)\n'
+                    f'• ⛏️ Копать руду (КД: 1 мин)\n'
+                    f'• 🏹 Охотиться (КД: 15 мин)\n'
+                    f'• 🏭 Работать на заводе (КД: 30 сек)\n'
                     f'• 🎰 Играть в казино\n'
                     f'• 💍 Найти любовь\n'
                     f'• 🔨 Крафтить предметы\n\n'
@@ -2377,6 +2552,15 @@ async def меню(ctx):
         color=discord.Color.blue()
     )
     await ctx.send(embed=embed, view=MainMenuView(ctx.author.id))
+
+@bot.command()
+async def топ(ctx):
+    embed = discord.Embed(
+        title='🏆 **ТОПЫ**',
+        description='Нажми на кнопку ниже, чтобы увидеть топы!',
+        color=discord.Color.gold()
+    )
+    await ctx.send(embed=embed, view=TopView(ctx.author.id))
 
 @bot.command()
 async def передать(ctx, member: discord.Member, amount: int):
@@ -2426,51 +2610,6 @@ async def предложить(ctx, member: discord.Member):
     view = MarriageProposalView(ctx.author.id, member.id)
     await ctx.send(f'{member.mention}', embed=embed, view=view)
 
-class MarriageProposalView(View):
-    def __init__(self, from_user, to_user):
-        super().__init__(timeout=300)
-        self.from_user = from_user
-        self.to_user = to_user
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.to_user:
-            await interaction.response.send_message('❌ Это предложение не для тебя!', ephemeral=True)
-            return False
-        return True
-
-    @discord.ui.button(label='💕 Принять', style=discord.ButtonStyle.green)
-    async def accept(self, interaction, button):
-        bal = get_balance(self.from_user)
-        if bal < 5000:
-            await interaction.response.send_message(f'❌ У {self.from_user} недостаточно монет! Нужно 5000.', ephemeral=True)
-            return
-        set_balance(self.from_user, bal - 5000)
-        cursor.execute('INSERT INTO marriages (user1_id, user2_id, marriage_date, love_points) VALUES (?, ?, ?, ?)',
-                       (self.from_user, self.to_user, int(time.time()), 0))
-        conn.commit()
-        cursor.execute('UPDATE marriage_proposals SET status = "accepted" WHERE from_user = ? AND to_user = ?',
-                       (self.from_user, self.to_user))
-        conn.commit()
-        update_marriage_ring(self.from_user, 'bronze')
-        update_marriage_ring(self.to_user, 'bronze')
-        embed = discord.Embed(
-            title='💕 **ПОЗДРАВЛЯЕМ С БРАКОМ!**',
-            description=f'{interaction.user.mention} и <@{self.from_user}> теперь муж и жена! 💕',
-            color=discord.Color.gold()
-        )
-        embed.add_field(name='💍 Кольца', value='Бронзовые кольца (можно улучшить)', inline=True)
-        await interaction.response.edit_message(embed=embed, view=None)
-
-    @discord.ui.button(label='❌ Отказать', style=discord.ButtonStyle.red)
-    async def decline(self, interaction, button):
-        cursor.execute('UPDATE marriage_proposals SET status = "declined" WHERE from_user = ? AND to_user = ?',
-                       (self.from_user, self.to_user))
-        conn.commit()
-        embed = discord.Embed(title='❌ **ПРЕДЛОЖЕНИЕ ОТКЛОНЕНО**',
-                              description=f'{interaction.user.mention} отклонил(а) предложение брака.',
-                              color=discord.Color.red())
-        await interaction.response.edit_message(embed=embed, view=None)
-
 @bot.command()
 async def подарить(ctx, member: discord.Member, *, gift_type: str):
     if not is_married(ctx.author.id):
@@ -2479,12 +2618,15 @@ async def подарить(ctx, member: discord.Member, *, gift_type: str):
     if get_partner(ctx.author.id) != member.id:
         await ctx.send('❌ Это не ваш супруг/супруга!')
         return
-    gifts = {'цветы': (100, 5, '💐'), 'шоколад': (200, 10, '🍫'), 'игрушка': (500, 20, '🧸'),
-             'кольцо': (1000, 30, '💍'), 'бриллиант': (5000, 100, '✨')}
+    gifts = {'цветы': (100, 5, '💐', 'Красивый букет цветов'), 
+             'шоколад': (200, 10, '🍫', 'Вкусный шоколад'), 
+             'игрушка': (500, 20, '🧸', 'Мягкая игрушка'),
+             'кольцо': (1000, 30, '💍', 'Красивое кольцо'),
+             'бриллиант': (5000, 100, '✨', 'Драгоценный бриллиант')}
     if gift_type not in gifts:
         await ctx.send(f'❌ Доступные подарки: {", ".join(gifts.keys())}')
         return
-    price, love, emoji = gifts[gift_type]
+    price, love, emoji, desc = gifts[gift_type]
     bal = get_balance(ctx.author.id)
     if bal < price:
         await ctx.send(f'❌ Нужно **{price}** монет, у тебя **{bal}**')
@@ -2492,7 +2634,7 @@ async def подарить(ctx, member: discord.Member, *, gift_type: str):
     set_balance(ctx.author.id, bal - price)
     add_love_points(ctx.author.id, love)
     embed = discord.Embed(title='🎁 **ПОДАРОК ОТПРАВЛЕН!**',
-                          description=f'{ctx.author.mention} подарил(а) **{emoji} {gift_type}** {member.mention}!',
+                          description=f'{ctx.author.mention} подарил(а) **{emoji} {gift_type}** {member.mention}!\n{desc}',
                           color=discord.Color.green())
     embed.add_field(name='❤️ Очки любви', value=f'+{love}', inline=True)
     await ctx.send(embed=embed)
@@ -2510,6 +2652,8 @@ async def развод(ctx, member: discord.Member):
         await ctx.send(f'❌ Нужно **5000** монет, у тебя **{bal}**')
         return
     set_balance(ctx.author.id, bal - 5000)
+    update_divorce_stat(ctx.author.id)
+    update_divorce_stat(member.id)
     success, msg = divorce(ctx.author.id)
     embed = discord.Embed(title='💔 **БРАК РАСТОРГНУТ**',
                           description=f'{ctx.author.mention} и {member.mention} больше не муж и жена.',
@@ -2539,6 +2683,10 @@ async def супруг(ctx):
     embed.add_field(name='❤️ Очки любви', value=love, inline=True)
     embed.add_field(name='⏳ Вместе', value=f'{days} дней', inline=True)
     await ctx.send(embed=embed)
+
+# ===============================
+# АДМИН-КОМАНДЫ
+# ===============================
 
 @bot.command()
 @commands.has_permissions(administrator=True)
@@ -2653,38 +2801,6 @@ async def вайп(ctx):
     )
     view = WipeConfirmView(ctx.author.id)
     await ctx.send(embed=embed, view=view)
-
-class WipeConfirmView(View):
-    def __init__(self, user_id):
-        super().__init__(timeout=60)
-        self.user_id = user_id
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message('❌ Это меню не для тебя!', ephemeral=True)
-            return False
-        return True
-
-    @discord.ui.button(label='✅ Подтвердить', style=discord.ButtonStyle.danger)
-    async def confirm(self, interaction, button):
-        tables = ['users', 'inventory', 'shop', 'cooldowns', 'fishing_cooldowns', 'mine_cooldowns',
-                  'hunting_cooldowns', 'hunting_weapons', 'hunting_camouflage', 'crafting_recipes',
-                  'marriages', 'marriage_rings', 'marriage_proposals', 'marriage_gifts',
-                  'blackjack_games', 'slot_cooldowns']
-        for t in tables:
-            try:
-                cursor.execute(f'DELETE FROM {t}')
-            except:
-                pass
-        conn.commit()
-        embed = discord.Embed(title='🗑️ **ВАЙП ВЫПОЛНЕН!**',
-                              description='Все данные полностью очищены!', color=discord.Color.green())
-        await interaction.response.edit_message(embed=embed, view=None)
-
-    @discord.ui.button(label='❌ Отмена', style=discord.ButtonStyle.secondary)
-    async def cancel(self, interaction, button):
-        embed = discord.Embed(title='❌ **ВАЙП ОТМЕНЁН**', description='Данные не были затронуты.', color=discord.Color.blue())
-        await interaction.response.edit_message(embed=embed, view=None)
 
 # ===============================
 # ЗАПУСК БОТА
