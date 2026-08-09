@@ -1067,6 +1067,18 @@ class MainMenuView(BaseView):
             await interaction.response.edit_message(embed=embed, view=AuctionView(self.user_id))
         except:
             pass
+            
+    @discord.ui.button(label='🏭 Завод', style=discord.ButtonStyle.gray, row=2)
+    async def factory_button(self, interaction, button):
+        try:
+            embed = discord.Embed(
+                title='🏭 ЗАВОД',
+                description='Работай и получай доход! 🔧\n\n⏳ Кулдаун: 30 секунд\n💰 Зарплата: 20-60 монет\n📈 Пассивный доход',
+                color=discord.Color.blue()
+            )
+            await interaction.response.edit_message(embed=embed, view=FactoryView(self.user_id))
+        except:
+            pass
 
     @discord.ui.button(label='🎰 Казино', style=discord.ButtonStyle.blurple, row=2)
     async def casino_button(self, interaction, button):
