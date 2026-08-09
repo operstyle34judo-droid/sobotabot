@@ -2439,12 +2439,19 @@ class TopView(BaseView):
         cursor.execute(query)
         data = cursor.fetchall()
         
-        embed = discord.Embed(title=f"🏆 {title}", color=discord.Color.gold())
+        embed = discord.Embed(
+            title=f"🏆 {title}",
+            description="🏅 **ТОП-3**\n" + "═" * 30 + "\n",
+            color=discord.Color.gold()
+        )
+        
         if not data:
             embed.description = "📭 Нет данных!"
         else:
             desc = ""
-            for i, row in enumerate(data, 1):
+            # ТОП-3 с медалями
+            medals = ["🥇", "🥈", "🥉"]
+            for i, row in enumerate(data[:3], 1):
                 try:
                     user = await bot.fetch_user(row[0])
                     name_display = user.name
@@ -2452,18 +2459,40 @@ class TopView(BaseView):
                     name_display = f"ID: {row[0]}"
                 
                 if len(row) >= 3:
-                    desc += f"#{i} **{name_display}** — {row[1]} {unit}"
+                    medal = medals[i-1] if i <= 3 else f"#{i}"
+                    desc += f"{medal} **{name_display}** — {row[1]} {unit}"
                     if row[2]:
-                        desc += f" (лучшее: {row[2]})"
+                        desc += f" (🏆 {row[2]})"
                     desc += "\n"
                 else:
-                    desc += f"#{i} **{name_display}** — {row[1]} {unit}\n"
+                    medal = medals[i-1] if i <= 3 else f"#{i}"
+                    desc += f"{medal} **{name_display}** — {row[1]} {unit}\n"
+            
+            # Остальные (4-10)
+            if len(data) > 3:
+                desc += "\n📊 **Остальные**\n" + "─" * 20 + "\n"
+                for i, row in enumerate(data[3:], 4):
+                    try:
+                        user = await bot.fetch_user(row[0])
+                        name_display = user.name
+                    except:
+                        name_display = f"ID: {row[0]}"
+                    
+                    if len(row) >= 3:
+                        desc += f"#{i} **{name_display}** — {row[1]} {unit}"
+                        if row[2]:
+                            desc += f" ({row[2]})"
+                        desc += "\n"
+                    else:
+                        desc += f"#{i} **{name_display}** — {row[1]} {unit}\n"
+            
             embed.description = desc
         
-        embed.set_footer(text=f"Страница {page_num + 1}/{len(self.pages)}")
+        embed.set_footer(text=f"📌 Страница {page_num + 1}/{len(self.pages)}")
         
         self.clear_items()
         
+        # Только кнопки навигации и назад
         if page_num > 0:
             prev = Button(label='◀️', style=discord.ButtonStyle.secondary, custom_id=self.gen_id())
             prev.callback = self.prev_page
@@ -2474,7 +2503,7 @@ class TopView(BaseView):
             next_btn.callback = self.next_page
             self.add_item(next_btn)
         
-        back = Button(label='🔙', style=discord.ButtonStyle.red, custom_id=self.gen_id())
+        back = Button(label='🔙 Назад', style=discord.ButtonStyle.red, custom_id=self.gen_id())
         back.callback = self.back_callback
         self.add_item(back)
         
@@ -2494,7 +2523,11 @@ class TopView(BaseView):
             description='Кто самый крутой? 📊\n\n💰 Богатство\n🎣 Рыбалка\n⛏️ Шахта\n🏹 Охота\n🎰 Казино',
             color=discord.Color.gold()
         )
-        await interaction.response.edit_message(embed=embed, view=TopView(self.user_id))
+        await interaction.response.edit_message(embed=embed, view=MainMenuView(self.user_id))
+
+    @discord.ui.button(label='🏆 Топы', style=discord.ButtonStyle.blurple)
+    async def show_top(self, interaction, button):
+        await self.show_page(interaction, 0)
 
 # ===============================
 # MARRIAGE VIEW
