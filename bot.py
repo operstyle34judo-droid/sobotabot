@@ -7,7 +7,7 @@ import random
 import os
 import uuid
 
-# ТОКЕН БЕРЁМ ИЗ ПЕРЕМЕННЫХ ОКРУЖЕНИЯ
+# ТОКЕН БЕРЁМ ИЗ ПЕРЕМЕННЫХ ОКРУЖЕНИЯы
 TOKEN = os.environ.get('TOKEN')
 if not TOKEN:
     print("❌ Токен не найден! Добавь его в переменные окружения.")
